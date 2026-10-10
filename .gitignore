@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Secrets and logs
+*.pem
+*.key
+secrets/
+uploads/
+*.log
+
+# Generated AI indexes
+backend/data/faiss.index
+backend/data/chunks.json
+
+# Editor and operating system
+.vscode/
+.DS_Store
+Thumbs.db
