@@ -1,4 +1,3 @@
-
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -7,35 +6,30 @@ from pwdlib import PasswordHash
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 
-SECRET_KEY = os.getenv(
-    "CAMPUSAI_SECRET_KEY",
-    "local-development-only-change-before-deployment",
-)
+from dotenv import load_dotenv
+from pathlib import Path
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+from database import db
+
+SECRET_KEY = os.getenv("CAMPUSAI_SECRET_KEY")
+
+if not SECRET_KEY:
+    raise RuntimeError("CAMPUSAI_SECRET_KEY is missing from backend/.env")
+
 ALGORITHM = "HS256"
 TOKEN_EXPIRE_MINUTES = 30
 
 password_hash = PasswordHash.recommended()
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
-# TEMPORARY local demo users. Replace with MongoDB-backed users later.
-USERS = {
-    "admin@campusai.local": {
-        "email": "admin@campusai.local",
-        "name": "CampusAI Admin",
-        "role": "Admin",
-        "hashed_password": password_hash.hash("AdminDemo123!"),
-    },
-    "student@campusai.local": {
-        "email": "student@campusai.local",
-        "name": "CampusAI Student",
-        "role": "Student",
-        "hashed_password": password_hash.hash("StudentDemo123!"),
-    },
-}
+users_collection = db["users"]
 
 
 def authenticate_user(email: str, password: str):
-    user = USERS.get(email.lower().strip())
+    email = email.lower().strip()
+    user = users_collection.find_one({"email": email})
 
     if not user:
         return None
@@ -43,7 +37,11 @@ def authenticate_user(email: str, password: str):
     if not password_hash.verify(password, user["hashed_password"]):
         return None
 
-    return user
+    return {
+        "email": user["email"],
+        "name": user["name"],
+        "role": user["role"],
+    }
 
 
 def create_access_token(user: dict) -> str:
@@ -78,9 +76,9 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
     except jwt.InvalidTokenError:
         raise unauthorized
 
-    user = USERS.get(email) if email else None
+    user = users_collection.find_one({"email": email}) if email else None
 
-    if not user or user["role"] != role:
+    if not user or user.get("role") != role:
         raise unauthorized
 
     return {

@@ -1,6 +1,14 @@
-import { useState } from "react";
+
+import { useState, useEffect } from "react";
 import "./App.css";
-import { loginUser } from "./services/api";
+import {
+  loginUser,
+  getAnnouncements,
+  createAnnouncement,
+  updateAnnouncement,
+  deleteAnnouncement,
+  sendAIMessage,
+} from "./services/api";
 
 const studentMenu = [
   { name: "Overview", icon: "▦" },
@@ -38,10 +46,12 @@ function App() {
 
     try {
       const data = await loginUser(email.trim(), password);
-
       const actualRole = data.user?.role;
 
-      if (actualRole?.toLowerCase() !== role.toLowerCase()) {
+      if (
+        !actualRole ||
+        actualRole.toLowerCase() !== role.toLowerCase()
+      ) {
         setLoginError(
           `This account is not authorized for the ${role} dashboard.`
         );
@@ -51,12 +61,14 @@ function App() {
       localStorage.setItem("campusai_token", data.access_token);
       localStorage.setItem("campusai_role", actualRole);
 
+      setRole(actualRole);
       setLoggedIn(true);
       setActive("Overview");
       setPassword("");
     } catch (error) {
       setLoginError(
-        error.message || "Unable to log in. Check your connection and credentials."
+        error.message ||
+          "Unable to log in. Check your connection and credentials."
       );
     } finally {
       setLoading(false);
@@ -66,6 +78,7 @@ function App() {
   function logout() {
     localStorage.removeItem("campusai_token");
     localStorage.removeItem("campusai_role");
+
     setLoggedIn(false);
     setRole("");
     setActive("Overview");
@@ -208,6 +221,7 @@ function App() {
         </div>
 
         <div className="college-label">YOUR INSTITUTION</div>
+
         <div className="college-name">
           <div className="college-icon">G</div>
           <div>
@@ -217,6 +231,7 @@ function App() {
         </div>
 
         <div className="menu-label">WORKSPACE</div>
+
         <nav className="nav-menu">
           {menu.map((item) => (
             <button
@@ -246,9 +261,12 @@ function App() {
           <div className="breadcrumb">
             Workspace <span>/</span> {active}
           </div>
+
           <div className="top-actions">
             <span className="user-role-pill">{role}</span>
-            <div className="avatar">{role === "Admin" ? "A" : "S"}</div>
+            <div className="avatar">
+              {role === "Admin" ? "A" : "S"}
+            </div>
             <button className="logout-button" onClick={logout}>
               Log out
             </button>
@@ -272,6 +290,7 @@ function App() {
                       : "Your intelligent college companion, all in one place."}
                   </p>
                 </div>
+
                 <div className="date-chip">✦ CampusAI Workspace</div>
               </div>
 
@@ -283,6 +302,7 @@ function App() {
                       ? "ADMIN WORKSPACE"
                       : "YOUR AI CAMPUS COMPANION"}
                   </div>
+
                   <h2>
                     {role === "Admin" ? (
                       <>
@@ -294,11 +314,13 @@ function App() {
                       </>
                     )}
                   </h2>
+
                   <p>
                     {role === "Admin"
                       ? "Organize announcements, events, documents and placement information."
                       : "Ask questions, discover campus information, explore placements and find locations."}
                   </p>
+
                   {role === "Student" && (
                     <button
                       className="hero-button"
@@ -328,7 +350,9 @@ function App() {
               <div className="section-heading">
                 <div>
                   <h2>
-                    {role === "Admin" ? "Management tools" : "Your campus tools"}
+                    {role === "Admin"
+                      ? "Management tools"
+                      : "Your campus tools"}
                   </h2>
                   <p>Choose a service to continue.</p>
                 </div>
@@ -399,13 +423,18 @@ function App() {
                 <div>
                   <strong>CampusAI development status</strong>
                   <p>
-                    Login is connected to the API. Announcements, documents,
-                    live placement data, AI answers and navigation need their
-                    respective backend integrations before they will work.
+                    Login and announcements are connected to the backend.
+                    The FAQ assistant uses predefined responses. Documents,
+                    live placement data and navigation still need their
+                    respective integrations.
                   </p>
                 </div>
               </div>
             </>
+          )}
+
+          {active === "AI Assistant" && role === "Student" && (
+            <AIAssistantPage />
           )}
 
           {active === "Placement Assistance" && role === "Student" && (
@@ -416,15 +445,26 @@ function App() {
             <AdminPlacementPage />
           )}
 
+          {active === "Announcements" && role === "Student" && (
+            <AnnouncementsPage role={role} />
+          )}
+
+          {active === "Manage Announcements" && role === "Admin" && (
+            <AnnouncementsPage role={role} />
+          )}
+
           {active !== "Overview" &&
+            active !== "AI Assistant" &&
             active !== "Placement Assistance" &&
-            active !== "Placement Management" && (
+            active !== "Placement Management" &&
+            active !== "Announcements" &&
+            active !== "Manage Announcements" && (
               <div className="placeholder-panel">
                 <div className="placeholder-icon">✧</div>
                 <h2>{active}</h2>
                 <p>
                   This section is displayed in the frontend. Its backend
-                  functionality will be connected in the next development step.
+                  functionality will be connected in a later development step.
                 </p>
                 <button
                   className="hero-button"
@@ -442,6 +482,596 @@ function App() {
         </section>
       </main>
     </div>
+  );
+}
+
+function AIAssistantPage() {
+  const [input, setInput] = useState("");
+  const [messages, setMessages] = useState([
+    {
+      role: "assistant",
+      text: "Hi! I'm the CampusAI Assistant. Ask me about CampusAI, announcements, placement assistance, events or documents.",
+    },
+  ]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const token = localStorage.getItem("campusai_token");
+
+  const suggestions = [
+    "What can you do?",
+    "How does placement assistance work?",
+    "How can I find college announcements?",
+    "Tell me about KLS GIT.",
+  ];
+
+  async function handleSend(event, suggestedQuestion) {
+    if (event) event.preventDefault();
+
+    const question = (suggestedQuestion ?? input).trim();
+
+    if (!question || loading) return;
+
+    if (!token) {
+      setError("Your session has expired. Please log in again.");
+      return;
+    }
+
+    setInput("");
+    setError("");
+    setMessages((previous) => [
+      ...previous,
+      { role: "user", text: question },
+    ]);
+    setLoading(true);
+
+    try {
+      const data = await sendAIMessage(token, question);
+
+      setMessages((previous) => [
+        ...previous,
+        {
+          role: "assistant",
+          text: data.answer || "Sorry, I couldn't generate an answer.",
+        },
+      ]);
+    } catch (err) {
+      setError(
+        err.message ||
+          "Unable to contact CampusAI. Please check that the backend is running."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="welcome-row">
+        <div>
+          <div className="eyebrow">YOUR CAMPUS COMPANION</div>
+          <h1>AI Assistant</h1>
+          <p>Ask questions and get answers from CampusAI.</p>
+        </div>
+      </div>
+
+      <div className="placement-content">
+        <div className="hero-badge">✧ CAMPUSAI FAQ ASSISTANT</div>
+        <h2 style={{ marginTop: "12px" }}>How can I help you?</h2>
+        <p>
+          Start with one of these questions, or type your own below.
+        </p>
+
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "10px",
+            marginTop: "20px",
+            marginBottom: "24px",
+          }}
+        >
+          {suggestions.map((question) => (
+            <button
+              key={question}
+              type="button"
+              className="placement-tab"
+              disabled={loading}
+              onClick={() => handleSend(null, question)}
+            >
+              {question}
+            </button>
+          ))}
+        </div>
+
+        <div
+          aria-live="polite"
+          aria-label="Chat conversation"
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: "16px",
+            marginBottom: "24px",
+          }}
+        >
+          {messages.map((message, index) => (
+            <div
+              key={`${index}-${message.role}`}
+              style={{
+                alignSelf:
+                  message.role === "user" ? "flex-end" : "flex-start",
+                maxWidth: "85%",
+                padding: "14px 18px",
+                borderRadius: "14px",
+                background:
+                  message.role === "user"
+                    ? "var(--accent, #6654d9)"
+                    : "var(--surface, #f3f2f8)",
+                color:
+                  message.role === "user"
+                    ? "#ffffff"
+                    : "var(--text-primary, #242238)",
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+                lineHeight: 1.6,
+              }}
+            >
+              <strong
+                style={{
+                  display: "block",
+                  fontSize: "12px",
+                  marginBottom: "5px",
+                  opacity: 0.8,
+                }}
+              >
+                {message.role === "user" ? "You" : "CampusAI"}
+              </strong>
+              {message.text}
+            </div>
+          ))}
+
+          {loading && (
+            <div
+              role="status"
+              style={{
+                alignSelf: "flex-start",
+                padding: "12px 16px",
+                borderRadius: "12px",
+                background: "var(--surface, #f3f2f8)",
+              }}
+            >
+              CampusAI is thinking...
+            </div>
+          )}
+        </div>
+
+        {error && (
+          <div className="login-error" role="alert">
+            {error}
+          </div>
+        )}
+
+        <form
+          onSubmit={(event) => handleSend(event)}
+          style={{
+            display: "flex",
+            alignItems: "stretch",
+            gap: "10px",
+            flexWrap: "wrap",
+            marginTop: "12px",
+          }}
+        >
+          <input
+            type="text"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+            placeholder="Ask CampusAI a question..."
+            aria-label="Your question"
+            maxLength={2000}
+            disabled={loading}
+            required
+            style={{
+              flex: "1 1 240px",
+              minWidth: 0,
+            }}
+          />
+
+          <button
+            className="login-submit"
+            type="submit"
+            disabled={loading || !input.trim()}
+            style={{
+              width: "auto",
+              minWidth: "110px",
+              alignSelf: "stretch",
+            }}
+          >
+            {loading ? "Sending..." : "Send →"}
+          </button>
+        </form>
+
+        <p style={{ marginTop: "18px", fontSize: "13px" }}>
+          Note: This version uses predefined FAQ responses. College-specific
+          document search and advanced AI/RAG will be added in a later phase.
+        </p>
+      </div>
+    </>
+  );
+}
+
+function AnnouncementsPage({ role }) {
+  const [announcements, setAnnouncements] = useState([]);
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+
+  const [editingId, setEditingId] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editContent, setEditContent] = useState("");
+
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [publishing, setPublishing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+
+  const token = localStorage.getItem("campusai_token");
+  const isAdmin = role === "Admin";
+
+  async function loadAnnouncements() {
+    setLoading(true);
+    setError("");
+
+    try {
+      const data = await getAnnouncements(token);
+      setAnnouncements(data);
+    } catch (err) {
+      setError(err.message || "Unable to load announcements.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadAnnouncements();
+  }, []);
+
+  async function handlePublish(event) {
+    event.preventDefault();
+    setMessage("");
+    setError("");
+    setPublishing(true);
+
+    try {
+      await createAnnouncement(token, {
+        title: title.trim(),
+        content: content.trim(),
+      });
+
+      setTitle("");
+      setContent("");
+      setMessage("Announcement published successfully!");
+      await loadAnnouncements();
+    } catch (err) {
+      setError(err.message || "Unable to publish announcement.");
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  function startEditing(item) {
+    setEditingId(item.id);
+    setEditTitle(item.title);
+    setEditContent(item.content);
+    setMessage("");
+    setError("");
+  }
+
+  function cancelEditing() {
+    setEditingId(null);
+    setEditTitle("");
+    setEditContent("");
+  }
+
+  async function handleUpdate(event, id) {
+    event.preventDefault();
+    setMessage("");
+    setError("");
+    setSavingEdit(true);
+
+    try {
+      await updateAnnouncement(token, id, {
+        title: editTitle.trim(),
+        content: editContent.trim(),
+      });
+
+      setEditingId(null);
+      setEditTitle("");
+      setEditContent("");
+      setMessage("Announcement updated successfully!");
+      await loadAnnouncements();
+    } catch (err) {
+      setError(err.message || "Unable to update announcement.");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleDelete(item) {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${item.title}"? This action cannot be undone.`
+    );
+
+    if (!confirmed) return;
+
+    setMessage("");
+    setError("");
+    setDeletingId(item.id);
+
+    try {
+      await deleteAnnouncement(token, item.id);
+
+      if (editingId === item.id) {
+        cancelEditing();
+      }
+
+      setMessage("Announcement deleted successfully!");
+      await loadAnnouncements();
+    } catch (err) {
+      setError(err.message || "Unable to delete announcement.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <>
+      <div className="welcome-row">
+        <div>
+          <div className="eyebrow">
+            {isAdmin ? "ADMINISTRATION" : "CAMPUS UPDATES"}
+          </div>
+
+          <h1>
+            {isAdmin ? "Manage Announcements" : "Announcements"}
+          </h1>
+
+          <p>
+            {isAdmin
+              ? "Publish, edit and delete official college notices."
+              : "Stay updated with notices published by your college."}
+          </p>
+        </div>
+      </div>
+
+      {isAdmin && (
+        <div className="placement-content">
+          <h2 className="form-heading">
+            Publish a new announcement
+          </h2>
+
+          <form
+            className="login-form admin-notice-form"
+            onSubmit={handlePublish}
+          >
+            <label htmlFor="announcement-title">
+              Announcement title
+            </label>
+
+            <input
+              id="announcement-title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="e.g. Important college notice"
+              minLength={3}
+              maxLength={150}
+              required
+            />
+
+            <label htmlFor="announcement-content">
+              Announcement details
+            </label>
+
+            <textarea
+              id="announcement-content"
+              value={content}
+              onChange={(event) => setContent(event.target.value)}
+              placeholder="Enter the announcement details..."
+              rows={5}
+              minLength={5}
+              maxLength={5000}
+              required
+            />
+
+            <button
+              className="login-submit"
+              type="submit"
+              disabled={publishing}
+            >
+              {publishing
+                ? "Publishing..."
+                : "Publish announcement"}
+              <span>→</span>
+            </button>
+          </form>
+        </div>
+      )}
+
+      {message && (
+        <div className="notice" role="status">
+          <div className="notice-icon">✓</div>
+          <div>
+            <strong>Success</strong>
+            <p>{message}</p>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="login-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="section-heading">
+        <div>
+          <h2>Published announcements</h2>
+          <p>Latest announcements saved in the database.</p>
+        </div>
+
+        <button
+          type="button"
+          className="hero-button"
+          onClick={loadAnnouncements}
+          disabled={loading}
+        >
+          {loading ? "Loading..." : "Refresh ↻"}
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="placeholder-panel">
+          <p>Loading announcements...</p>
+        </div>
+      ) : announcements.length === 0 ? (
+        <div className="placeholder-panel">
+          <div className="placeholder-icon">◉</div>
+          <h2>No announcements yet</h2>
+          <p>
+            New announcements will appear here after they are published.
+          </p>
+        </div>
+      ) : (
+        <div className="placement-list">
+          {announcements.map((item) => (
+            <article
+              className="placement-content"
+              key={item.id}
+            >
+              {editingId === item.id ? (
+                <>
+                  <div className="eyebrow">EDIT ANNOUNCEMENT</div>
+
+                  <form
+                    className="login-form admin-notice-form"
+                    onSubmit={(event) =>
+                      handleUpdate(event, item.id)
+                    }
+                  >
+                    <label htmlFor={`edit-title-${item.id}`}>
+                      Announcement title
+                    </label>
+
+                    <input
+                      id={`edit-title-${item.id}`}
+                      value={editTitle}
+                      onChange={(event) =>
+                        setEditTitle(event.target.value)
+                      }
+                      minLength={3}
+                      maxLength={150}
+                      required
+                    />
+
+                    <label htmlFor={`edit-content-${item.id}`}>
+                      Announcement details
+                    </label>
+
+                    <textarea
+                      id={`edit-content-${item.id}`}
+                      value={editContent}
+                      onChange={(event) =>
+                        setEditContent(event.target.value)
+                      }
+                      rows={5}
+                      minLength={5}
+                      maxLength={5000}
+                      required
+                    />
+
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "10px",
+                      }}
+                    >
+                      <button
+                        className="login-submit"
+                        type="submit"
+                        disabled={savingEdit}
+                      >
+                        {savingEdit ? "Saving..." : "Save changes"}
+                      </button>
+
+                      <button
+                        className="placement-tab"
+                        type="button"
+                        onClick={cancelEditing}
+                        disabled={savingEdit}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                </>
+              ) : (
+                <>
+                  <div className="eyebrow">
+                    {item.created_at
+                      ? new Date(item.created_at).toLocaleString()
+                      : "Campus announcement"}
+                  </div>
+
+                  <h2>{item.title}</h2>
+
+                  <p style={{ whiteSpace: "pre-wrap" }}>
+                    {item.content}
+                  </p>
+
+                  <p>
+                    <small>
+                      Published by: {item.created_by || "Administrator"}
+                    </small>
+                  </p>
+
+                  {isAdmin && (
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: "10px",
+                        marginTop: "18px",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="hero-button"
+                        onClick={() => startEditing(item)}
+                        disabled={deletingId !== null}
+                      >
+                        ✏️ Edit
+                      </button>
+
+                      <button
+                        type="button"
+                        className="placement-tab"
+                        onClick={() => handleDelete(item)}
+                        disabled={deletingId !== null}
+                      >
+                        {deletingId === item.id
+                          ? "Deleting..."
+                          : "🗑️ Delete"}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -577,6 +1207,7 @@ function AdminPlacementPage() {
 
       <div className="placement-content">
         <h2 className="form-heading">Create a placement notice</h2>
+
         <form
           className="login-form admin-notice-form"
           onSubmit={handleSubmit}
